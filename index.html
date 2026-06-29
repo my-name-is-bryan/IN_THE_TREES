@@ -1,0 +1,1547 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>THE FATHER</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;}
+html,body{width:100%;height:100%;overflow:hidden;background:#000;}
+#c{display:block;position:fixed;top:0;left:0;width:100%;height:100%;image-rendering:pixelated;}
+
+/* VHS scanlines */
+#scanlines{
+  position:fixed;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:10;
+  background:repeating-linear-gradient(0deg,rgba(0,0,0,0.06) 0px,rgba(0,0,0,0.06) 1px,transparent 1px,transparent 3px);
+}
+/* VHS noise overlay */
+#noise{position:fixed;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:11;opacity:0.05;}
+/* Vignette */
+#vignette{
+  position:fixed;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:12;
+  background:radial-gradient(ellipse at 50% 50%, transparent 40%, rgba(0,0,0,0.92) 100%);
+}
+/* VHS tracking glitch bar */
+#trackbar{
+  position:fixed;left:0;width:100%;height:4px;pointer-events:none;z-index:13;
+  background:rgba(255,255,255,0.12);animation:track 11s linear infinite;
+}
+@keyframes track{0%{top:-10px}100%{top:calc(100% + 10px)}}
+
+/* Red danger vignette */
+#danger{
+  position:fixed;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:9;
+  background:radial-gradient(ellipse at 50% 50%, transparent 35%, rgba(90,0,0,0) 100%);
+  opacity:0;transition:opacity 0.8s;
+}
+
+/* Proximity static overlay */
+#static-overlay{
+  position:fixed;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:14;
+  opacity:0;
+}
+
+
+/* HUD counter */
+#hud{
+  position:fixed;top:20px;left:50%;transform:translateX(-50%);
+  color:#ddd;font:700 16px 'Courier New',monospace;letter-spacing:5px;
+  text-shadow:0 0 8px rgba(255,255,255,0.3);pointer-events:none;z-index:20;
+  padding:6px 16px;border:1px solid rgba(255,255,255,0.12);
+  background:rgba(0,0,0,0.5);
+}
+
+/* Crosshair */
+#xhair{
+  position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);
+  width:5px;height:5px;border-radius:50%;background:rgba(255,255,255,0.4);
+  pointer-events:none;z-index:20;
+}
+
+/* Note popup */
+#notepop{
+  position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);
+  z-index:50;pointer-events:none;
+  background:rgba(0,0,0,0.92);border:1px solid rgba(255,255,255,0.18);
+  padding:18px;text-align:center;opacity:0;transition:opacity 0.4s;
+}
+#notepop canvas{display:block;width:200px;height:200px;image-rendering:pixelated;}
+#notelab{color:#bbb;font:12px 'Courier New',monospace;letter-spacing:3px;margin-top:8px;}
+
+/* Joystick */
+#joyzone{
+  position:fixed;bottom:36px;left:36px;width:128px;height:128px;
+  z-index:25;touch-action:none;
+}
+#joybase{
+  width:128px;height:128px;border-radius:50%;
+  background:rgba(255,255,255,0.07);border:2px solid rgba(255,255,255,0.18);
+  position:relative;
+}
+#joyknob{
+  width:48px;height:48px;border-radius:50%;
+  background:rgba(255,255,255,0.22);border:2px solid rgba(255,255,255,0.45);
+  position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+}
+
+/* Look zone */
+#lookzone{
+  position:fixed;right:0;top:0;width:60%;height:100%;
+  z-index:24;touch-action:none;
+}
+
+/* End screen */
+#endscreen{
+  position:fixed;top:0;left:0;width:100%;height:100%;
+  background:#000;z-index:100;
+  display:none;align-items:center;justify-content:center;
+  flex-direction:column;gap:20px;
+}
+#endscreen.on{display:flex;}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="scanlines"></div>
+<canvas id="noise" width="256" height="256"></canvas>
+<div id="vignette"></div>
+<div id="trackbar"></div>
+<div id="danger"></div>
+<canvas id="static-overlay" width="256" height="256"></canvas>
+<div id="hud">DRAWINGS: 0 / 8</div>
+<div id="xhair"></div>
+<div id="notepop"><canvas id="notecanv" width="200" height="200"></canvas><div id="notelab"></div></div>
+<div id="joyzone"><div id="joybase"><div id="joyknob"></div></div></div>
+<div id="lookzone"></div>
+<div id="endscreen"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+'use strict';
+
+// ════════════════════════════════════════════════════════════
+//  RENDERER
+// ════════════════════════════════════════════════════════════
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.4));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = false; // off for perf; we use fog+dark instead
+renderer.toneMapping = THREE.NoToneMapping;
+
+// ════════════════════════════════════════════════════════════
+//  SCENE + FOG
+// ════════════════════════════════════════════════════════════
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x000008);
+scene.fog = new THREE.FogExp2(0x000008, 0.022);
+
+// ════════════════════════════════════════════════════════════
+//  CAMERA  (first-person)
+// ════════════════════════════════════════════════════════════
+const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 220);
+camera.rotation.order = 'YXZ';
+scene.add(camera);
+
+// ════════════════════════════════════════════════════════════
+//  LIGHTS
+// ════════════════════════════════════════════════════════════
+scene.add(new THREE.AmbientLight(0x0a0d18, 4));
+const moon = new THREE.DirectionalLight(0x1a2244, 0.9);
+moon.position.set(-30, 80, -40);
+scene.add(moon);
+
+// ── FLASHLIGHT: SpotLight attached to camera, always points where you look ──
+const flashlight = new THREE.SpotLight(0xd0dde8, 6, 38, Math.PI / 7, 0.38, 1.5);
+flashlight.position.set(0, 0, 0);
+const flashTarget = new THREE.Object3D();
+flashTarget.position.set(0, 0, -1); // 1 unit ahead in camera local space
+camera.add(flashTarget);
+flashlight.target = flashTarget;
+camera.add(flashlight);
+// Dim fill so you're not completely blind behind you
+const fillLight = new THREE.PointLight(0x0d1020, 1.2, 6);
+camera.add(fillLight);
+
+// ════════════════════════════════════════════════════════════
+//  GROUND  (large static plane)
+// ════════════════════════════════════════════════════════════
+const groundMat = new THREE.MeshLambertMaterial({ color: 0x0a100a });
+const groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), groundMat);
+groundMesh.rotation.x = -Math.PI / 2;
+groundMesh.receiveShadow = false;
+scene.add(groundMesh);
+
+// ════════════════════════════════════════════════════════════
+//  DETERMINISTIC RNG
+// ════════════════════════════════════════════════════════════
+function mulberry32(seed) {
+  let s = seed | 0;
+  return function () {
+    s |= 0; s = s + 0x6D2B79F5 | 0;
+    let t = Math.imul(s ^ s >>> 15, 1 | s);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+// ════════════════════════════════════════════════════════════
+//  TREE BUILDERS
+// ════════════════════════════════════════════════════════════
+const TREE_MATS = {
+  trunk:    new THREE.MeshLambertMaterial({ color: 0x2e1a0c }),
+  trunk2:   new THREE.MeshLambertMaterial({ color: 0x221408 }),
+  pine1:    new THREE.MeshLambertMaterial({ color: 0x0e2810, flatShading: true }),
+  pine2:    new THREE.MeshLambertMaterial({ color: 0x0a1e0a, flatShading: true }),
+  pine3:    new THREE.MeshLambertMaterial({ color: 0x122812, flatShading: true }),
+  deadBark: new THREE.MeshLambertMaterial({ color: 0x1c1208 }),
+};
+
+function buildPineLayered(rng) {
+  const g = new THREE.Group();
+  const trunkH = 4 + rng() * 6;
+  const trunkR = 0.09 + rng() * 0.08;
+  const trunk = new THREE.Mesh(
+    new THREE.CylinderGeometry(trunkR * 0.5, trunkR, trunkH, 5),
+    TREE_MATS.trunk
+  );
+  trunk.position.y = trunkH * 0.5;
+  g.add(trunk);
+  const layers = 3 + Math.floor(rng() * 4);
+  const foliageMat = rng() > 0.5 ? TREE_MATS.pine1 : TREE_MATS.pine2;
+  for (let i = 0; i < layers; i++) {
+    const t = i / (layers - 1 || 1);
+    const cR = (1.8 - t * 1.1) * (0.7 + rng() * 0.6);
+    const cH = 1.5 + rng() * 2;
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(cR, cH, 6), foliageMat);
+    cone.position.y = trunkH * 0.35 + t * trunkH * 0.65 + cH * 0.35;
+    cone.rotation.y = rng() * Math.PI * 2;
+    g.add(cone);
+  }
+  return g;
+}
+
+function buildPineSlim(rng) {
+  const g = new THREE.Group();
+  const trunkH = 6 + rng() * 8;
+  const trunk = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.07, 0.13, trunkH, 5),
+    TREE_MATS.trunk2
+  );
+  trunk.position.y = trunkH * 0.5;
+  g.add(trunk);
+  const cH = trunkH * 0.9;
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(0.9 + rng() * 0.6, cH, 6), TREE_MATS.pine3);
+  cone.position.y = trunkH * 0.5 + cH * 0.48;
+  g.add(cone);
+  return g;
+}
+
+function buildDeadTree(rng) {
+  const g = new THREE.Group();
+  const trunkH = 4 + rng() * 5;
+  const trunk = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.06, 0.16, trunkH, 5),
+    TREE_MATS.deadBark
+  );
+  trunk.position.y = trunkH * 0.5;
+  g.add(trunk);
+  const branches = 3 + Math.floor(rng() * 4);
+  for (let b = 0; b < branches; b++) {
+    const bL = 1.2 + rng() * 2.5;
+    const bm = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.06, bL, 4), TREE_MATS.deadBark);
+    const ht = trunkH * (0.45 + rng() * 0.5);
+    const angle = rng() * Math.PI * 2;
+    bm.position.y = ht;
+    bm.rotation.z = (rng() - 0.5) * 1.4;
+    bm.rotation.y = angle;
+    bm.position.x = Math.sin(angle) * bL * 0.28;
+    bm.position.z = Math.cos(angle) * bL * 0.28;
+    g.add(bm);
+  }
+  return g;
+}
+
+function buildTree(rng) {
+  const type = Math.floor(rng() * 3);
+  const builders = [buildPineLayered, buildPineSlim, buildDeadTree];
+  const t = builders[type](rng);
+  t.scale.setScalar(0.65 + rng() * 0.9);
+  t.rotation.y = rng() * Math.PI * 2;
+  return t;
+}
+
+// ════════════════════════════════════════════════════════════
+//  CHUNK SYSTEM  (frustum-aware infinite terrain)
+// ════════════════════════════════════════════════════════════
+const CHUNK_SIZE = 28;
+const LOAD_RADIUS = 4;     // chunks in each direction
+const chunks = new Map();
+const frustum = new THREE.Frustum();
+const projScreenMat = new THREE.Matrix4();
+
+function chunkKey(cx, cz) { return (cx << 16) ^ (cz & 0xffff); }
+
+function buildChunk(cx, cz) {
+  const rng = mulberry32(chunkKey(cx, cz) ^ 0xDEADBEEF);
+  const group = new THREE.Group();
+  const count = 10 + Math.floor(rng() * 14);
+  for (let i = 0; i < count; i++) {
+    const tx = (rng() - 0.5) * CHUNK_SIZE;
+    const tz = (rng() - 0.5) * CHUNK_SIZE;
+    const tree = buildTree(rng);
+    tree.position.set(cx * CHUNK_SIZE + tx, 0, cz * CHUNK_SIZE + tz);
+    group.add(tree);
+  }
+  group.userData = { cx, cz };
+  scene.add(group);
+  return group;
+}
+
+function disposeChunk(group) {
+  group.traverse(obj => {
+    if (obj.isMesh) {
+      obj.geometry.dispose();
+      // don't dispose shared materials
+    }
+  });
+  scene.remove(group);
+}
+
+function updateChunks(px, pz) {
+  const pcx = Math.round(px / CHUNK_SIZE);
+  const pcz = Math.round(pz / CHUNK_SIZE);
+
+  // Frustum update
+  camera.updateMatrixWorld();
+  projScreenMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  frustum.setFromProjectionMatrix(projScreenMat);
+
+  const needed = new Set();
+  for (let dx = -LOAD_RADIUS; dx <= LOAD_RADIUS; dx++) {
+    for (let dz = -LOAD_RADIUS; dz <= LOAD_RADIUS; dz++) {
+      // Cull chunks outside circle
+      if (dx * dx + dz * dz > LOAD_RADIUS * LOAD_RADIUS + 1) continue;
+      const cx = pcx + dx;
+      const cz = pcz + dz;
+      const key = chunkKey(cx, cz);
+      needed.add(key);
+      if (!chunks.has(key)) {
+        chunks.set(key, buildChunk(cx, cz));
+      }
+    }
+  }
+
+  // Remove chunks no longer needed
+  for (const [key, grp] of chunks) {
+    if (!needed.has(key)) {
+      disposeChunk(grp);
+      chunks.delete(key);
+    }
+  }
+}
+
+// ════════════════════════════════════════════════════════════
+//  CHILDREN'S DRAWINGS  (8 unique canvas textures)
+// ════════════════════════════════════════════════════════════
+const DRAWINGS = [
+  // 0 – My family
+  (ctx) => {
+    ctx.fillStyle = '#f6e8c4'; ctx.fillRect(0,0,200,200);
+    // ruled lines
+    ctx.strokeStyle='#ccc';ctx.lineWidth=1;
+    for(let y=28;y<200;y+=22){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(200,y);ctx.stroke();}
+    // sun
+    ctx.strokeStyle='#f4c300';ctx.lineWidth=3;ctx.fillStyle='#f4c300';
+    ctx.beginPath();ctx.arc(170,25,14,0,Math.PI*2);ctx.fill();
+    for(let a=0;a<8;a++){const r=a*Math.PI/4;ctx.beginPath();ctx.moveTo(170+17*Math.cos(r),25+17*Math.sin(r));ctx.lineTo(170+25*Math.cos(r),25+25*Math.sin(r));ctx.stroke();}
+    // house
+    ctx.fillStyle='#e8a87c';ctx.strokeStyle='#555';ctx.lineWidth=3;
+    ctx.fillRect(12,110,80,80);ctx.strokeRect(12,110,80,80);
+    ctx.fillStyle='#cc4444';ctx.beginPath();ctx.moveTo(8,110);ctx.lineTo(52,72);ctx.lineTo(96,110);ctx.closePath();ctx.fill();ctx.stroke();
+    ctx.fillStyle='#87ceeb';ctx.fillRect(30,125,22,22);ctx.strokeRect(30,125,22,22);
+    ctx.fillStyle='#6b3a1f';ctx.fillRect(62,138,18,52);
+    // stick people
+    function sp(x,y,h,col){ctx.strokeStyle=col;ctx.fillStyle=col;ctx.lineWidth=2.5;ctx.beginPath();ctx.arc(x,y,h*0.13,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.moveTo(x,y+h*0.13);ctx.lineTo(x,y+h*0.55);ctx.moveTo(x,y+h*0.22);ctx.lineTo(x-h*0.18,y+h*0.42);ctx.moveTo(x,y+h*0.22);ctx.lineTo(x+h*0.18,y+h*0.42);ctx.moveTo(x,y+h*0.55);ctx.lineTo(x-h*0.14,y+h);ctx.moveTo(x,y+h*0.55);ctx.lineTo(x+h*0.14,y+h);ctx.stroke();}
+    sp(130,90,55,'#333');sp(160,95,45,'#555');sp(185,105,30,'#777');
+    ctx.font='bold 13px sans-serif';ctx.fillStyle='#444';ctx.fillText('my family ❤',18,195);
+  },
+  // 1 – The field
+  (ctx) => {
+    // sky
+    const sky=ctx.createLinearGradient(0,0,0,120);sky.addColorStop(0,'#87ceeb');sky.addColorStop(1,'#b8e4f9');ctx.fillStyle=sky;ctx.fillRect(0,0,200,120);
+    // ground
+    ctx.fillStyle='#7ab648';ctx.fillRect(0,120,200,80);
+    // clouds
+    function cloud(x,y){ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(x,y,18,0,Math.PI*2);ctx.arc(x+22,y-8,14,0,Math.PI*2);ctx.arc(x+40,y,16,0,Math.PI*2);ctx.fill();}
+    cloud(20,30);cloud(110,18);
+    // flowers
+    function fl(x,c1,c2){ctx.fillStyle=c1;for(let i=0;i<5;i++){const a=i*Math.PI*2/5;ctx.beginPath();ctx.ellipse(x+Math.cos(a)*10,160+Math.sin(a)*10,6,4,a,0,Math.PI*2);ctx.fill();}ctx.fillStyle=c2;ctx.beginPath();ctx.arc(x,160,6,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#4a8a20';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(x,166);ctx.lineTo(x,185);ctx.stroke();}
+    fl(40,'#ff9ebc','#ffee66');fl(80,'#ff7043','#ffcc00');fl(130,'#ce93d8','#ffee66');fl(170,'#80deea','#ffffff');
+    // butterfly
+    ctx.fillStyle='#ffd700';ctx.beginPath();ctx.ellipse(100,80,22,14,-0.4,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.ellipse(130,85,18,11,0.4,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#aa8800';ctx.lineWidth=2;ctx.beginPath();ctx.arc(115,82,3,0,Math.PI*2);ctx.stroke();
+    ctx.font='bold 13px sans-serif';ctx.fillStyle='#2d5a1b';ctx.fillText('the happy field 🌸',10,198);
+  },
+  // 2 – Window at night
+  (ctx) => {
+    ctx.fillStyle='#08080f';ctx.fillRect(0,0,200,200);
+    // wallpaper dots
+    ctx.fillStyle='#12121a';
+    for(let r=0;r<10;r++)for(let c=0;c<10;c++){ctx.beginPath();ctx.arc(10+c*20,10+r*20,2,0,Math.PI*2);ctx.fill();}
+    // bed
+    ctx.fillStyle='#1a1230';ctx.fillRect(10,140,100,55);ctx.fillStyle='#261848';ctx.fillRect(10,130,100,20);ctx.fillStyle='#f0e6d3';ctx.fillRect(18,132,40,14);
+    // window
+    ctx.fillStyle='#090a0f';ctx.fillRect(130,20,65,90);ctx.strokeStyle='#6a6a88';ctx.lineWidth=4;ctx.strokeRect(130,20,65,90);
+    ctx.beginPath();ctx.moveTo(162,20);ctx.lineTo(162,110);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(130,65);ctx.lineTo(195,65);ctx.stroke();
+    // moon through window
+    ctx.fillStyle='#d0d8f0';ctx.beginPath();ctx.arc(175,42,12,0,Math.PI*2);ctx.fill();ctx.fillStyle='#090a0f';ctx.beginPath();ctx.arc(180,40,10,0,Math.PI*2);ctx.fill();
+    // dark tall figure outside
+    ctx.fillStyle='#000005';ctx.fillRect(140,22,14,86);ctx.beginPath();ctx.arc(147,28,9,0,Math.PI*2);ctx.fill();
+    // glow eyes
+    ctx.fillStyle='rgba(255,255,200,0.18)';ctx.beginPath();ctx.arc(144,30,2,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.arc(150,30,2,0,Math.PI*2);ctx.fill();
+    ctx.font='11px sans-serif';ctx.fillStyle='#5a5a7a';ctx.fillText("i can't sleep...",8,196);
+  },
+  // 3 – The Father (child's monster)
+  (ctx) => {
+    ctx.fillStyle='#f0ead8';ctx.fillRect(0,0,200,200);
+    // child scribble border
+    ctx.strokeStyle='#e8c49a';ctx.lineWidth=4;ctx.strokeRect(5,5,190,190);
+    // long dark body
+    ctx.strokeStyle='#1a1a1a';ctx.lineWidth=5;ctx.lineCap='round';
+    ctx.beginPath();ctx.moveTo(100,190);ctx.lineTo(100,60);ctx.stroke();
+    // very long arms
+    ctx.lineWidth=4;
+    ctx.beginPath();ctx.moveTo(100,95);ctx.quadraticCurveTo(55,110,20,140);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(100,95);ctx.quadraticCurveTo(145,110,180,140);ctx.stroke();
+    // legs
+    ctx.beginPath();ctx.moveTo(100,190);ctx.lineTo(75,220);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(100,190);ctx.lineTo(125,220);ctx.stroke();
+    // tall oval head
+    ctx.strokeStyle='#1a1a1a';ctx.lineWidth=4;ctx.beginPath();ctx.ellipse(100,40,16,26,0,0,Math.PI*2);ctx.stroke();
+    // eyes (just two dots, no mouth)
+    ctx.fillStyle='#111';ctx.beginPath();ctx.arc(94,38,4,0,Math.PI*2);ctx.fill();
+    ctx.beginPath();ctx.arc(106,38,4,0,Math.PI*2);ctx.fill();
+    // scribbled atmosphere
+    ctx.strokeStyle='rgba(0,0,0,0.12)';ctx.lineWidth=1.5;
+    for(let i=0;i<12;i++){ctx.beginPath();ctx.moveTo(10+i*15,195);ctx.quadraticCurveTo(17+i*15,188,24+i*15,195);ctx.stroke();}
+    ctx.font='bold 14px sans-serif';ctx.fillStyle='#cc3300';ctx.fillText('the father',60,198);
+  },
+  // 4 – Don't leave the forest
+  (ctx) => {
+    // dark forest
+    const gr=ctx.createLinearGradient(0,0,0,200);gr.addColorStop(0,'#060c06');gr.addColorStop(1,'#0a140a');ctx.fillStyle=gr;ctx.fillRect(0,0,200,200);
+    // moon
+    ctx.fillStyle='#d0d8e8';ctx.beginPath();ctx.arc(160,28,20,0,Math.PI*2);ctx.fill();ctx.fillStyle='#060c06';ctx.beginPath();ctx.arc(168,24,16,0,Math.PI*2);ctx.fill();
+    // stars
+    ctx.fillStyle='#c8d0e0';for(let i=0;i<20;i++){ctx.beginPath();ctx.arc(Math.floor(Math.sin(i*1234)*100+100),Math.floor(Math.cos(i*567)*30+30),1,0,Math.PI*2);ctx.fill();}
+    // trees
+    function dt(x){const h=80+Math.sin(x)*20;ctx.fillStyle='#1a2e1a';ctx.beginPath();ctx.moveTo(x,200);ctx.lineTo(x-20,200-h*0.35);ctx.lineTo(x,200-h);ctx.lineTo(x+20,200-h*0.35);ctx.closePath();ctx.fill();ctx.fillStyle='#0e1e0e';ctx.beginPath();ctx.moveTo(x,200);ctx.lineTo(x-26,200-h*0.55);ctx.lineTo(x,200-h*1.3);ctx.lineTo(x+26,200-h*0.55);ctx.closePath();ctx.fill();}
+    [0,40,80,120,160,200].forEach(dt);
+    // tiny person
+    ctx.strokeStyle='#aaa';ctx.lineWidth=2;ctx.beginPath();ctx.arc(100,178,4,0,Math.PI*2);ctx.stroke();ctx.beginPath();ctx.moveTo(100,182);ctx.lineTo(100,196);ctx.moveTo(100,186);ctx.lineTo(95,193);ctx.moveTo(100,186);ctx.lineTo(105,193);ctx.stroke();
+    // light cone
+    ctx.fillStyle='rgba(255,240,180,0.08)';ctx.beginPath();ctx.moveTo(100,178);ctx.lineTo(70,155);ctx.lineTo(130,155);ctx.closePath();ctx.fill();
+    ctx.font='bold 12px sans-serif';ctx.fillStyle='#4a7a4a';ctx.fillText("don't leave the forest",6,196);
+  },
+  // 5 – It's there
+  (ctx) => {
+    ctx.fillStyle='#000';ctx.fillRect(0,0,200,200);
+    // flashlight cone
+    const fl=ctx.createRadialGradient(100,180,0,100,180,120);fl.addColorStop(0,'rgba(255,240,180,0.22)');fl.addColorStop(1,'rgba(0,0,0,0)');
+    ctx.fillStyle=fl;ctx.beginPath();ctx.moveTo(100,180);ctx.lineTo(10,50);ctx.lineTo(190,50);ctx.closePath();ctx.fill();
+    // silhouette in beam
+    ctx.fillStyle='#000004';
+    // body
+    ctx.fillRect(84,80,32,90);
+    // head
+    ctx.beginPath();ctx.ellipse(100,72,17,22,0,0,Math.PI*2);ctx.fill();
+    // one long arm reaching toward viewer
+    ctx.strokeStyle='#000004';ctx.lineWidth=10;ctx.lineCap='round';
+    ctx.beginPath();ctx.moveTo(116,110);ctx.quadraticCurveTo(155,90,190,65);ctx.stroke();
+    // faint glow at torch position
+    ctx.fillStyle='rgba(255,240,180,0.3)';ctx.beginPath();ctx.arc(100,182,8,0,Math.PI*2);ctx.fill();
+    ctx.font='12px sans-serif';ctx.fillStyle='#444';ctx.fillText("it's there... can you see?",6,196);
+  },
+  // 6 – Help (red scrawl)
+  (ctx) => {
+    ctx.fillStyle='#fff';ctx.fillRect(0,0,200,200);
+    // notebook lines
+    ctx.strokeStyle='#c0c8e8';ctx.lineWidth=1;
+    for(let y=24;y<200;y+=22){ctx.beginPath();ctx.moveTo(30,y);ctx.lineTo(200,y);ctx.stroke();}
+    ctx.strokeStyle='#e090a0';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(28,0);ctx.lineTo(28,200);ctx.stroke();
+    // red scrawled text
+    ctx.font='bold 36px sans-serif';ctx.fillStyle='#cc1100';ctx.fillText('HELP',20,55);
+    ctx.font='15px sans-serif';ctx.fillStyle='#333';ctx.fillText("don't look back",22,90);
+    ctx.fillStyle='#333';ctx.fillText("it's behind you",22,112);
+    ctx.font='28px sans-serif';ctx.fillStyle='#cc1100';ctx.fillText('RUN',75,155);
+    // circle with X
+    ctx.strokeStyle='#cc1100';ctx.lineWidth=3.5;ctx.beginPath();ctx.arc(175,32,18,0,Math.PI*2);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(163,20);ctx.lineTo(187,44);ctx.moveTo(187,20);ctx.lineTo(163,44);ctx.stroke();
+    // fingerprint smear
+    ctx.fillStyle='rgba(200,0,0,0.06)';ctx.beginPath();ctx.ellipse(160,175,25,12,-0.3,0,Math.PI*2);ctx.fill();
+    ctx.font='11px sans-serif';ctx.fillStyle='#888';ctx.fillText('— last warning —',40,196);
+  },
+  // 7 – The forest eats people
+  (ctx) => {
+    ctx.fillStyle='#0a0a0f';ctx.fillRect(0,0,200,200);
+    // background trees (abstract silhouettes)
+    ctx.fillStyle='#0e160e';
+    for(let i=0;i<7;i++){ctx.beginPath();ctx.moveTo(i*30,200);ctx.lineTo(i*30+15,80+i*8);ctx.lineTo(i*30+30,200);ctx.fill();}
+    // eyes in trees
+    for(let i=0;i<5;i++){ctx.fillStyle='rgba(255,220,0,0.35)';ctx.beginPath();ctx.ellipse(25+i*38,110+Math.sin(i*77)*20,4,3,0,0,Math.PI*2);ctx.fill();}
+    // foreground person silhouette (running)
+    ctx.fillStyle='#ccccdd';
+    // body
+    ctx.beginPath();ctx.ellipse(105,145,10,18,0,0,Math.PI*2);ctx.fill();
+    // head
+    ctx.beginPath();ctx.arc(105,122,11,0,Math.PI*2);ctx.fill();
+    // arms running
+    ctx.strokeStyle='#ccccdd';ctx.lineWidth=5;ctx.lineCap='round';
+    ctx.beginPath();ctx.moveTo(95,138);ctx.lineTo(75,128);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(115,138);ctx.lineTo(135,150);ctx.stroke();
+    // legs
+    ctx.beginPath();ctx.moveTo(100,163);ctx.lineTo(85,185);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(110,163);ctx.lineTo(122,182);ctx.stroke();
+    // reaching hands behind
+    ctx.strokeStyle='#060606';ctx.lineWidth=7;
+    ctx.beginPath();ctx.moveTo(180,140);ctx.quadraticCurveTo(150,130,135,150);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(190,160);ctx.quadraticCurveTo(158,155,140,168);ctx.stroke();
+    ctx.font='11px sans-serif';ctx.fillStyle='#3a4a3a';ctx.fillText('the forest eats people',6,197);
+  },
+];
+
+const NOTE_LABELS = [
+  '"my family"','"the happy field"','"i can\'t sleep"','"the father"',
+  '"don\'t leave the forest"','"it\'s there"','"help"','"the forest eats people"',
+];
+
+// ════════════════════════════════════════════════════════════
+//  NOTE OBJECTS (floating on poles)
+// ════════════════════════════════════════════════════════════
+const noteObjects = [];
+let notesCollected = 0;
+const notePopEl = document.getElementById('notepop');
+const noteCanvEl = document.getElementById('notecanv');
+const noteLabelEl = document.getElementById('notelab');
+const hudEl = document.getElementById('hud');
+
+// ════════════════════════════════════════════════════════════
+//  NOTE "MAGNET" SYSTEM — guarantees all 8 notes are always
+//  reachable. Any uncollected note that ends up too far from the
+//  player (because the player wandered off, or the forest is huge)
+//  is silently relocated to a fresh spot near the player, kept on
+//  its own random compass heading (with a minimum angular gap from
+//  every other note) so the 8 notes stay scattered far apart from
+//  EACH OTHER instead of clumping together.
+// ════════════════════════════════════════════════════════════
+const NOTE_MAX_DIST    = 500; // beyond this a note re-anchors near the player
+const NOTE_NEAR_MIN    = 150;  // notes now spawn MUCH farther away...
+const NOTE_NEAR_RANGE  = 180;  // ...and the distance is wide + randomized per note (70–160 units)
+const NOTE_MIN_ANGULAR_SEP = Math.PI / 4; // ~36° minimum gap between any two notes' headings
+
+function angularDist(a, b) {
+  const d = Math.abs(a - b) % (Math.PI * 2);
+  return d > Math.PI ? Math.PI * 2 - d : d;
+}
+
+function relocateNoteNearPlayer(n, camPos) {
+  const dist = NOTE_NEAR_MIN + Math.random() * NOTE_NEAR_RANGE;
+  const angle = n.sectorAngle + (Math.random() - 0.5) * 0.6; // stay near its own heading, slight jitter
+  n.wx = camPos.x + Math.cos(angle) * dist;
+  n.wz = camPos.z + Math.sin(angle) * dist;
+  n.pivot.position.x = n.wx;
+  n.pivot.position.z = n.wz;
+}
+
+function placeNotes(playerPos) {
+  // Clear previous if any
+  for (const n of noteObjects) { scene.remove(n.pivot); }
+  noteObjects.length = 0;
+
+  const rng = mulberry32(Date.now() & 0xFFFFFF);
+  const usedAngles = [];
+
+  for (let i = 0; i < 8; i++) {
+    // Fully random heading around the player — resampled if it lands
+    // too close to a heading already used by another note — so the 8
+    // notes end up scattered far apart from EACH OTHER at random,
+    // instead of locked into fixed even slices of the circle.
+    let baseAngle, tries = 0;
+    do {
+      baseAngle = rng() * Math.PI * 2;
+      tries++;
+    } while (tries < 40 && usedAngles.some(a => angularDist(a, baseAngle) < NOTE_MIN_ANGULAR_SEP));
+    usedAngles.push(baseAngle);
+    const dist = NOTE_NEAR_MIN + rng() * NOTE_NEAR_RANGE; // wide, randomized distance per note
+    const wx = playerPos.x + Math.cos(baseAngle) * dist;
+    const wz = playerPos.z + Math.sin(baseAngle) * dist;
+
+    // Draw texture
+    const cnv = document.createElement('canvas');
+    cnv.width = 200; cnv.height = 200;
+    const c2 = cnv.getContext('2d');
+    DRAWINGS[i](c2);
+    const tex = new THREE.CanvasTexture(cnv);
+    tex.needsUpdate = true;
+
+    // Pivot group at world pos
+    const pivot = new THREE.Group();
+    pivot.position.set(wx, 0, wz);
+
+    // Pole
+    const poleMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.025, 0.025, 2, 5),
+      new THREE.MeshLambertMaterial({ color: 0x2a1a0e })
+    );
+    poleMesh.position.y = 1;
+    pivot.add(poleMesh);
+
+    // Paper (double-sided) — fog disabled so the drawing stays clearly visible
+    // even at a distance, instead of fading into the dark forest fog
+    const paper = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.95, 0.95),
+      new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide, fog: false })
+    );
+    paper.position.y = 1.82;
+    pivot.add(paper);
+
+    // Glow point — brighter & wider so notes read as findable beacons in the dark,
+    // even now that they spawn much farther away from the player
+    const glow = new THREE.PointLight(0xffeeaa, 4.2, 22);
+    glow.position.y = 1.82;
+    pivot.add(glow);
+
+    scene.add(pivot);
+    noteObjects.push({ pivot, paper, glow, id: i, collected: false, wx, wz, sectorAngle: baseAngle });
+  }
+}
+
+let notePopTimer = null;
+function tryPickupNotes(camPos) {
+  for (const n of noteObjects) {
+    if (n.collected) continue;
+    const dx = n.wx - camPos.x;
+    const dz = n.wz - camPos.z;
+    if (dx * dx + dz * dz < 4.5) {
+      n.collected = true;
+      n.pivot.visible = false;
+      notesCollected++;
+      hudEl.textContent = `DRAWINGS: ${notesCollected} / 8`;
+      showNotePopup(n.id);
+      // On 5th note: activate the father
+      if (notesCollected === 5 && !fatherActive) {
+        const snapX = camPos.x, snapZ = camPos.z;
+        setTimeout(() => {
+          fatherActive = true;
+          father.group.visible = true;
+          spawnFatherFar({ x: snapX, y: 0, z: snapZ });
+        }, 2000);
+      }
+      if (notesCollected >= 8) setTimeout(triggerEnding, 3200);
+      return;
+    }
+  }
+}
+
+function showNotePopup(id) {
+  // Cancel any previous hide timer so popups never block each other
+  if (notePopTimer) { clearTimeout(notePopTimer); notePopTimer = null; }
+  const c = noteCanvEl.getContext('2d');
+  c.clearRect(0, 0, 200, 200);
+  DRAWINGS[id](c);
+  noteLabelEl.textContent = NOTE_LABELS[id];
+  // Force reflow so transition fires even if re-showing quickly
+  notePopEl.style.transition = 'none';
+  notePopEl.style.opacity = '0';
+  void notePopEl.offsetHeight; // force reflow
+  notePopEl.style.transition = 'opacity 0.4s';
+  notePopEl.style.opacity = '1';
+  playPickup();
+  notePopTimer = setTimeout(() => {
+    notePopEl.style.opacity = '0';
+    notePopTimer = null;
+  }, 2800);
+}
+
+// ════════════════════════════════════════════════════════════
+//  THE FATHER  (3D tall dark figure)
+// ════════════════════════════════════════════════════════════
+// Father body: pure black, no color tint — stays solid black in all lighting
+const MAT_FATHER_BODY = new THREE.MeshLambertMaterial({
+  color: 0x000000,
+  emissive: 0x000000,
+  side: THREE.FrontSide,
+  depthWrite: true,
+});
+// Secondary darker patches for texture variation
+const MAT_FATHER_DARK = new THREE.MeshLambertMaterial({
+  color: 0x000000,
+  emissive: 0x000000,
+  side: THREE.FrontSide,
+  depthWrite: true,
+});
+// Use alias for backwards compatibility
+const MAT_FATHER = MAT_FATHER_BODY;
+// Eyes: pure white glow
+const MAT_EYE = new THREE.MeshBasicMaterial({
+  color: 0xffffff,
+  depthWrite: true,
+  depthTest: true,
+  transparent: false,
+});
+// Smile/teeth: bright white — disturbing grin against the black body
+const MAT_GLOW = new THREE.MeshBasicMaterial({
+  color: 0xffffff,
+  depthWrite: true,
+  depthTest: true,
+  transparent: false,
+});
+
+function buildFather() {
+  const g = new THREE.Group();
+
+  // ── LEGS: grotesquely long, backwards-bent knees, uneven ──
+  // Upper legs (thigh) — angled outward unnaturally
+  const thighLG = new THREE.CylinderGeometry(0.09, 0.06, 2.2, 5);
+  const thighL = new THREE.Mesh(thighLG, MAT_FATHER_BODY);
+  thighL.position.set(-0.22, 2.6, 0);
+  thighL.rotation.z =  0.12;
+  thighL.rotation.x = -0.15;
+  g.add(thighL);
+
+  const thighRG = new THREE.CylinderGeometry(0.08, 0.055, 2.5, 5);
+  const thighR = new THREE.Mesh(thighRG, MAT_FATHER_BODY);
+  thighR.position.set(0.22, 2.7, 0.08);
+  thighR.rotation.z = -0.10;
+  thighR.rotation.x =  0.18; // one leg slightly forward — wrong stance
+  g.add(thighR);
+
+  // Lower legs — bent wrong direction (backwards knee)
+  const shinLG = new THREE.CylinderGeometry(0.06, 0.035, 2.0, 5);
+  const shinL = new THREE.Mesh(shinLG, MAT_FATHER_BODY);
+  shinL.position.set(-0.28, 1.05, 0.28); // pushed forward = backwards bend
+  shinL.rotation.x =  0.55;
+  g.add(shinL);
+
+  const shinRG = new THREE.CylinderGeometry(0.055, 0.030, 2.2, 5);
+  const shinR = new THREE.Mesh(shinRG, MAT_FATHER_BODY);
+  shinR.position.set(0.30, 0.95, 0.22);
+  shinR.rotation.x =  0.48;
+  shinR.rotation.z = -0.06;
+  g.add(shinR);
+
+  // ── TORSO: too narrow at top, ribs visible as bumps ──
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.30, 4.2, 8), MAT_FATHER_BODY);
+  torso.position.y = 4.8;
+  g.add(torso);
+
+  // Rib cage suggestion — protruding asymmetric bone shapes
+  for (let r = 0; r < 5; r++) {
+    const side = r % 2 === 0 ? -1 : 1;
+    const ribG = new THREE.CylinderGeometry(0.018, 0.012, 0.55 + r * 0.04, 4);
+    const rib = new THREE.Mesh(ribG, MAT_FATHER_DARK);
+    rib.position.set(side * (0.18 + r * 0.01), 4.2 + r * 0.38, 0.10);
+    rib.rotation.z = side * (Math.PI * 0.38 + r * 0.04);
+    rib.rotation.x = 0.3;
+    g.add(rib);
+  }
+
+  // Exposed spine — a row of vertebrae-like bumps down the back
+  for (let v = 0; v < 8; v++) {
+    const vG = new THREE.SphereGeometry(0.038 - v * 0.002, 5, 4);
+    const vert = new THREE.Mesh(vG, MAT_FATHER_DARK);
+    vert.position.set(0, 3.6 + v * 0.42, -0.20);
+    vert.scale.y = 0.6;
+    g.add(vert);
+  }
+
+  // ── EXTRA VESTIGIAL LIMB — third arm stub growing from mid-back ──
+  const stub1 = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.02, 1.1, 5), MAT_FATHER_DARK);
+  stub1.position.set(0.08, 5.5, -0.18);
+  stub1.rotation.z =  0.9;
+  stub1.rotation.x = -0.7;
+  g.add(stub1);
+  const stub2 = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.01, 0.7, 4), MAT_FATHER_DARK);
+  stub2.position.set(0.6, 5.2, -0.5);
+  stub2.rotation.z =  1.2;
+  stub2.rotation.x = -0.5;
+  g.add(stub2);
+
+  // ── SHOULDERS: one higher than the other — dislocated look ──
+  const shoulderG = new THREE.BoxGeometry(1.6, 0.20, 0.28);
+  const shoulders = new THREE.Mesh(shoulderG, MAT_FATHER_BODY);
+  shoulders.position.set(0, 6.8, 0);
+  shoulders.rotation.z = 0.18; // one shoulder raised
+  g.add(shoulders);
+
+  // Exposed collarbone suggestion
+  const clav = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.015, 0.85, 4), MAT_FATHER_DARK);
+  clav.position.set(-0.35, 6.9, 0.14);
+  clav.rotation.z = Math.PI * 0.5;
+  clav.rotation.x = 0.3;
+  g.add(clav);
+
+  // ── ARMS: obscenely long, knuckles dragging, elbows bent wrong way ──
+  // Upper arm L
+  const uArmLG = new THREE.CylinderGeometry(0.065, 0.042, 2.8, 5);
+  const uArmL = new THREE.Mesh(uArmLG, MAT_FATHER_BODY);
+  uArmL.position.set(-0.90, 5.5, 0);
+  uArmL.rotation.z =  0.55; // hangs away
+  g.add(uArmL);
+  // Forearm L — elbow bends outward (wrong direction)
+  const lArmLG = new THREE.CylinderGeometry(0.042, 0.025, 2.5, 5);
+  const lArmL = new THREE.Mesh(lArmLG, MAT_FATHER_BODY);
+  lArmL.position.set(-2.05, 4.1, 0.22);
+  lArmL.rotation.z =  0.85;
+  lArmL.rotation.x = -0.40;
+  g.add(lArmL);
+
+  // Upper arm R
+  const uArmRG = new THREE.CylinderGeometry(0.060, 0.038, 3.0, 5);
+  const uArmR = new THREE.Mesh(uArmRG, MAT_FATHER_BODY);
+  uArmR.position.set(0.90, 5.4, 0);
+  uArmR.rotation.z = -0.50;
+  g.add(uArmR);
+  // Forearm R — reaches forward, longer
+  const lArmRG = new THREE.CylinderGeometry(0.038, 0.022, 2.8, 5);
+  const lArmR = new THREE.Mesh(lArmRG, MAT_FATHER_BODY);
+  lArmR.position.set(2.15, 3.85, 0.32);
+  lArmR.rotation.z = -0.78;
+  lArmR.rotation.x = -0.52;
+  g.add(lArmR);
+
+  // ── FINGERS: 7 per hand, grotesquely long, different lengths ──
+  const fingerLengths = [0.9, 1.1, 1.35, 1.45, 1.30, 1.0, 0.75];
+  for (let f = 0; f < 7; f++) {
+    const fl = fingerLengths[f];
+    const spread = (f - 3) * 0.11;
+    const fLG = new THREE.CylinderGeometry(0.014, 0.007, fl, 4);
+    const fL = new THREE.Mesh(fLG, MAT_FATHER_BODY);
+    fL.position.set(-2.90 + spread * 0.4, 2.8 - Math.abs(f-3)*0.05, 0.22 + spread * 0.6);
+    fL.rotation.z =  0.90 + spread * 0.08;
+    fL.rotation.x = -0.55 + spread * 0.06;
+    g.add(fL);
+
+    const fRG = new THREE.CylinderGeometry(0.013, 0.007, fl * 1.05, 4);
+    const fR = new THREE.Mesh(fRG, MAT_FATHER_BODY);
+    fR.position.set(2.90 + spread * 0.4, 2.6 - Math.abs(f-3)*0.05, 0.28 + spread * 0.6);
+    fR.rotation.z = -0.85 + spread * 0.08;
+    fR.rotation.x = -0.58 + spread * 0.05;
+    g.add(fR);
+  }
+
+  // ── HEAD: too small for body, tilted, elongated wrong ──
+  const headBaseG = new THREE.SphereGeometry(0.28, 9, 11);
+  const headG = headBaseG.clone();
+  const hpos = headG.attributes.position;
+  for (let i = 0; i < hpos.count; i++) {
+    hpos.setY(i, hpos.getY(i) * 2.8);  // extremely tall head
+    hpos.setX(i, hpos.getX(i) * 0.75); // narrow
+  }
+  hpos.needsUpdate = true;
+  headG.computeVertexNormals();
+  const head = new THREE.Mesh(headG, MAT_FATHER_BODY);
+  head.position.set(0.08, 8.0, 0); // slightly off-center
+  head.rotation.z =  0.12; // permanent tilt
+  g.add(head);
+
+  // ── NECK: too long, too thin, wrong angle ──
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.12, 0.9, 6), MAT_FATHER_DARK);
+  neck.position.set(0.04, 7.05, 0);
+  neck.rotation.z = -0.10;
+  g.add(neck);
+
+  // ── FACE: no nose, mouth too wide, eyes too far apart ──
+  // Eyes — sunken, asymmetric placement
+  const eyeLG = new THREE.SphereGeometry(0.065, 8, 8);
+  const eyeL = new THREE.Mesh(eyeLG, MAT_EYE);
+  eyeL.position.set(-0.16, 8.12, 0.22);
+  eyeL.scale.set(1.0, 1.6, 0.6); // tall and flat — insectoid
+  g.add(eyeL);
+  const eyeRG = new THREE.SphereGeometry(0.050, 8, 8); // mismatched size
+  const eyeR = new THREE.Mesh(eyeRG, MAT_EYE);
+  eyeR.position.set(0.17, 8.05, 0.22);
+  eyeR.scale.set(1.0, 1.3, 0.6);
+  g.add(eyeR);
+
+  // Pupils — dark, too large
+  const pupilG = new THREE.SphereGeometry(0.038, 6, 6);
+  const pupilL = new THREE.Mesh(pupilG, MAT_FATHER_DARK);
+  pupilL.position.set(-0.16, 8.12, 0.265);
+  g.add(pupilL);
+  const pupilR = new THREE.Mesh(pupilG.clone(), MAT_FATHER_DARK);
+  pupilR.position.set(0.17, 8.05, 0.258);
+  g.add(pupilR);
+
+  // Mouth — a gash too wide for the face, slightly open
+  // Upper lip ridge
+  const lipG = new THREE.BoxGeometry(0.54, 0.028, 0.025);
+  const lip = new THREE.Mesh(lipG, MAT_FATHER_DARK);
+  lip.position.set(0.04, 7.70, 0.23);
+  lip.rotation.z = -0.06;
+  g.add(lip);
+  // Teeth — irregular, some missing, pointing wrong ways
+  const toothHeights = [0.10, 0.14, 0.09, 0.18, 0.07, 0.16, 0.11, 0.13, 0.08, 0.15, 0.06];
+  for (let s = 0; s < 11; s++) {
+    const t = (s / 10) - 0.5;
+    const tx = t * 0.50 + 0.04;
+    const ty = 7.64 + t * t * 0.26; // corners curl UP — disturbing grin instead of a frown
+    const tz = 0.228 - t * t * 0.02;
+    // skip one tooth randomly for missing gap
+    if (s === 3 || s === 7) continue;
+    const toothG = new THREE.BoxGeometry(0.038, toothHeights[s], 0.028);
+    const tooth = new THREE.Mesh(toothG, MAT_GLOW);
+    tooth.position.set(tx, ty, tz);
+    tooth.rotation.z = (Math.random() - 0.5) * 0.3; // each tooth tilted differently
+    g.add(tooth);
+  }
+  // Lower jaw slightly open — darker teeth bottom row
+  for (let s = 0; s < 9; s++) {
+    const t = (s / 8) - 0.5;
+    if (s === 2 || s === 6) continue;
+    const tG = new THREE.BoxGeometry(0.032, 0.06 + Math.random()*0.05, 0.024);
+    const bt = new THREE.Mesh(tG, new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    bt.position.set(t * 0.44 + 0.04, 7.57 + t*t*0.15, 0.224);
+    bt.rotation.z = (Math.random()-0.5)*0.25;
+    g.add(bt);
+  }
+
+  // ── WOUND DETAIL — dark vertical gash on torso ──
+  const gashG = new THREE.BoxGeometry(0.04, 1.1, 0.06);
+  const gash = new THREE.Mesh(gashG, new THREE.MeshBasicMaterial({ color: 0x110008 }));
+  gash.position.set(0.06, 4.5, 0.26);
+  gash.rotation.z = 0.08;
+  g.add(gash);
+
+  // ── EYE GLOW LIGHT ──
+  const eyeGlow = new THREE.PointLight(0xffffff, 1.4, 14);
+  eyeGlow.position.set(0, 8.12, 0.8);
+  g.add(eyeGlow);
+  g.userData.eyeGlow = eyeGlow;
+
+  // ── BODY SHADOW LIGHT (neutral dim rim-light so the black body stays readable) ──
+  const bodyGlow = new THREE.PointLight(0x141414, 2.0, 6);
+  bodyGlow.position.set(0, 5.0, 0);
+  g.add(bodyGlow);
+
+  // Tall but head is comically small for body — wrong proportions
+  g.scale.set(1.0, 1.12, 1.0);
+
+  return { group: g, head, torso, shoulders: shoulders, legL: thighL, legR: thighR, armL: uArmL, armR: uArmR, lArmL, lArmR, walkCycle: 0 };
+}
+
+let father = null;
+let fatherActive = false; // Father starts inactive until note 5 collected
+
+function spawnFatherFar(playerPos) {
+  // Remove old instance
+  if (father) { scene.remove(father.group); father = null; }
+  father = buildFather();
+  // Spawn 40–70 units away so static effect starts immediately
+  let angle, dist, px, pz, tries = 0;
+  do {
+    angle = Math.random() * Math.PI * 2;
+    dist = 40 + Math.random() * 30;
+    px = playerPos.x + Math.cos(angle) * dist;
+    pz = playerPos.z + Math.sin(angle) * dist;
+    tries++;
+  } while (tries < 20 && Math.sqrt((px - playerPos.x) ** 2 + (pz - playerPos.z) ** 2) < 35);
+  father.group.position.set(px, 0, pz);
+  father.group.visible = true;
+  scene.add(father.group);
+}
+
+function spawnFather(playerPos) {
+  // Called at init — build father far away, completely hidden, NOT active yet
+  if (father) { scene.remove(father.group); father = null; }
+  father = buildFather();
+  const angle = Math.random() * Math.PI * 2;
+  father.group.position.set(
+    playerPos.x + Math.cos(angle) * 200,
+    0,
+    playerPos.z + Math.sin(angle) * 200
+  );
+  father.group.visible = false;
+  fatherActive = false;
+  scene.add(father.group);
+}
+
+const FATHER_SPEED = 2.95; // slightly faster than before — still just under player's min walk speed 3, so he stays escapable but presses harder
+const dangerEl = document.getElementById('danger');
+
+let fatherWanderAngle = 0; // for irregular movement
+let fatherStepJitter = 0;  // irregular gait counter
+
+function drawProximityStatic(intensity) {
+  if (intensity <= 0) { staticOverlay.style.opacity = '0'; return; }
+  // Cap opacity much lower so it's a subtle hint, not blinding
+  staticOverlay.style.opacity = String(Math.min(intensity * 0.38, 0.32));
+  const id = staticCtx.createImageData(256, 256);
+  const d = id.data;
+  for (let i = 0; i < d.length; i += 4) {
+    if (Math.random() < intensity * 0.6) {
+      const v = Math.random() > 0.5 ? 255 : 0;
+      d[i] = d[i+1] = d[i+2] = v;
+      d[i+3] = Math.random() * 120 | 0;
+    } else {
+      d[i] = d[i+1] = d[i+2] = 0;
+      d[i+3] = 0;
+    }
+  }
+  staticCtx.putImageData(id, 0, 0);
+  // Horizontal scan glitch only at very close range
+  if (intensity > 0.7 && Math.random() < intensity * 0.15) {
+    const y = Math.random() * 256 | 0;
+    const h = 1 + Math.floor(Math.random() * 2);
+    staticCtx.fillStyle = `rgba(255,255,255,0.25)`;
+    staticCtx.fillRect(0, y, 256, h);
+  }
+}
+
+function updateFather(dt, playerPos) {
+  if (!father) return;
+  if (!fatherActive) {
+    dangerEl.style.opacity = 0;
+    staticOverlay.style.opacity = '0';
+    if (fatherDrone) updateFatherSound(0);
+    return;
+  }
+
+  // Make father visible once active
+  father.group.visible = true;
+
+  const fp = father.group.position;
+  const dx = playerPos.x - fp.x;
+  const dz = playerPos.z - fp.z;
+  const dist = Math.sqrt(dx * dx + dz * dz);
+
+  // ── CAUGHT — game over ──
+  if (dist < 2.5 && !gameOver) {
+    triggerGameOver();
+    return;
+  }
+
+  // ── IRREGULAR MOVEMENT toward player (passes through trees) ──
+  if (dist > 2.5) {
+    fatherStepJitter += dt * 3.1;
+    // Base direction toward player
+    const ndx = dx / dist, ndz = dz / dist;
+    // Occasional lateral drift — makes movement feel wrong
+    const lateralDrift = Math.sin(fatherStepJitter * 0.7) * 0.22;
+    const perpX = -ndz * lateralDrift;
+    const perpZ =  ndx * lateralDrift;
+    // Speed irregularity — slight stutter
+    const speedVariation = 1.0 + Math.sin(fatherStepJitter * 1.4) * 0.18;
+    fp.x += (ndx + perpX) * FATHER_SPEED * speedVariation * dt;
+    fp.z += (ndz + perpZ) * FATHER_SPEED * speedVariation * dt;
+  }
+
+  // ── DISTURBING ANIMATION ──
+  father.walkCycle += dt * 2.8;
+  const wc = father.walkCycle;
+  const now = Date.now();
+
+  // Legs: backwards-bent knees stutter forward
+  father.legL.rotation.x = -0.15 + Math.sin(wc) * 0.55;
+  father.legR.rotation.x =  0.18 - Math.sin(wc * 0.85 + 0.5) * 0.50;
+  father.legL.rotation.z =  0.12 + Math.sin(wc * 2.0) * 0.07;
+  father.legR.rotation.z = -0.10 - Math.sin(wc * 1.7) * 0.06;
+
+  // Upper arms: float like they're not attached
+  father.armL.rotation.z = 0.55 + Math.sin(wc * 0.42 + 1.1) * 0.52;
+  father.armR.rotation.z = -0.50 - Math.sin(wc * 0.35) * 0.58;
+  father.armL.rotation.x = Math.sin(wc * 0.25) * 0.30;
+  father.armR.rotation.x = Math.sin(wc * 0.29 + 0.9) * 0.26;
+
+  // Forearms: independent, wrong-direction bending
+  if (father.lArmL) {
+    father.lArmL.rotation.z = 0.85 + Math.sin(wc * 0.55 + 0.8) * 0.38;
+    father.lArmL.rotation.x = -0.40 + Math.sin(wc * 0.32) * 0.22;
+  }
+  if (father.lArmR) {
+    father.lArmR.rotation.z = -0.78 - Math.sin(wc * 0.48 + 1.3) * 0.42;
+    father.lArmR.rotation.x = -0.52 + Math.sin(wc * 0.38 + 0.5) * 0.28;
+  }
+
+  // Head: constant slow lurch, occasional violent snap
+  father.head.rotation.z = Math.sin(wc * 0.32) * 0.30 + 0.12;
+  father.head.rotation.x = -0.10 + Math.sin(wc * 0.19) * 0.18;
+  const snapT = (now * 0.00038) % 1;
+  if (snapT < 0.022) {
+    father.head.rotation.z = (Math.random() - 0.5) * 1.1;
+    father.head.rotation.x = (Math.random() - 0.5) * 0.5;
+    father.head.rotation.y = (Math.random() - 0.5) * 0.6;
+  }
+
+  // Torso: asymmetric sway + occasional full-body shudder
+  father.torso.rotation.z = Math.sin(wc * 0.48) * 0.07;
+  father.torso.rotation.x = Math.sin(wc * 0.28 + 0.5) * 0.06;
+  if (father.shoulders) {
+    father.shoulders.rotation.z = 0.18 + Math.sin(wc * 0.48) * 0.06;
+    father.shoulders.rotation.x = Math.sin(wc * 0.22) * 0.04;
+  }
+
+  // Full body: stomp gait with slight spine twist
+  father.group.position.y = Math.abs(Math.sin(wc * 0.95)) * 0.18 - 0.04;
+  father.group.rotation.y = Math.atan2(dx, dz) + Math.sin(wc * 0.18) * 0.05;
+
+  // ── PROXIMITY STATIC (fills screen as Father approaches) ──
+  // Starts at dist=45, full intensity at dist=6 — subtle gradient
+  const staticIntensity = Math.max(0, Math.min(1, (45 - dist) / 39));
+  noiseC.style.opacity = 0.05 + staticIntensity * 0.12;
+  drawProximityStatic(staticIntensity * staticIntensity);
+  updateFatherSound(staticIntensity);
+
+  // ── EYE GLOW: always on baseline, pulses stronger as father approaches ──
+  if (father.group.userData.eyeGlow) {
+    const pulse = 0.75 + Math.sin(now * 0.005) * 0.25;
+    // baseline 1.2 so eyes always visible even far, rises to ~5 when close
+    father.group.userData.eyeGlow.intensity = 1.2 + staticIntensity * 3.8 * pulse;
+    // Eyes stay pure white at all distances — only their intensity changes
+    father.group.userData.eyeGlow.color.setRGB(1, 1, 1);
+  }
+
+  // ── DANGER VIGNETTE (close range) ──
+  const t = Math.max(0, Math.min(1, (20 - dist) / 18));
+  dangerEl.style.opacity = t;
+  dangerEl.style.background = `radial-gradient(ellipse at 50% 50%, transparent 30%, rgba(${Math.floor(100*t)},0,${Math.floor(20*t)},${t*0.75}) 100%)`;
+
+  // ── RESPAWN far if way out of range ──
+  if (dist > 150) {
+    spawnFatherFar({ x: playerPos.x, y: 0, z: playerPos.z });
+  }
+}
+
+// ════════════════════════════════════════════════════════════
+//  AUDIO
+// ════════════════════════════════════════════════════════════
+let audioCtx = null;
+function getAudio() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  return audioCtx;
+}
+
+function whiteNoise(dur, freq, vol) {
+  const ac = getAudio();
+  const buf = ac.createBuffer(1, Math.ceil(ac.sampleRate * dur), ac.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1);
+  const src = ac.createBufferSource(); src.buffer = buf;
+  const flt = ac.createBiquadFilter(); flt.type = 'lowpass'; flt.frequency.value = freq;
+  const g = ac.createGain(); g.gain.value = vol;
+  src.connect(flt); flt.connect(g); g.connect(ac.destination);
+  src.start();
+}
+
+let stepTimer = 0;
+function footstep(running) {
+  whiteNoise(0.11, running ? 900 : 500, running ? 0.28 : 0.18);
+}
+
+function playPickup() {
+  const ac = getAudio();
+  const o = ac.createOscillator();
+  const g = ac.createGain();
+  o.type = 'sine'; o.frequency.setValueAtTime(500, ac.currentTime);
+  o.frequency.exponentialRampToValueAtTime(1100, ac.currentTime + 0.35);
+  g.gain.setValueAtTime(0.18, ac.currentTime);
+  g.gain.linearRampToValueAtTime(0, ac.currentTime + 0.5);
+  o.connect(g); g.connect(ac.destination);
+  o.start(); o.stop(ac.currentTime + 0.5);
+}
+
+function startAmbient() {
+  const ac = getAudio();
+  const sr = ac.sampleRate;
+  const buf = ac.createBuffer(1, sr * 5, sr);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  const src = ac.createBufferSource(); src.buffer = buf; src.loop = true;
+  const flt = ac.createBiquadFilter(); flt.type = 'bandpass'; flt.frequency.value = 280; flt.Q.value = 0.25;
+  const g = ac.createGain(); g.gain.value = 0.04;
+  src.connect(flt); flt.connect(g); g.connect(ac.destination);
+  src.start();
+}
+
+// ── FATHER PROXIMITY SOUND — a disturbing drone that grows louder      ──
+// ── and lower/more guttural the closer the Father gets to the player. ──
+let fatherDrone = null;
+function ensureFatherDrone() {
+  if (fatherDrone) return fatherDrone;
+  const ac = getAudio();
+  const sr = ac.sampleRate;
+
+  // Low rumbling noise bed
+  const buf = ac.createBuffer(1, sr * 4, sr);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  const src = ac.createBufferSource(); src.buffer = buf; src.loop = true;
+  const filt = ac.createBiquadFilter(); filt.type = 'lowpass'; filt.frequency.value = 140;
+  const gain = ac.createGain(); gain.gain.value = 0;
+  src.connect(filt); filt.connect(gain); gain.connect(ac.destination);
+  src.start();
+
+  // Guttural growl undertone
+  const osc = ac.createOscillator(); osc.type = 'sawtooth'; osc.frequency.value = 65;
+  const oscFilt = ac.createBiquadFilter(); oscFilt.type = 'lowpass'; oscFilt.frequency.value = 160;
+  const oscGain = ac.createGain(); oscGain.gain.value = 0;
+  osc.connect(oscFilt); oscFilt.connect(oscGain); oscGain.connect(ac.destination);
+  osc.start();
+
+  // Slow LFO so the growl pulses like uneven breathing
+  const lfo = ac.createOscillator(); lfo.type = 'sine'; lfo.frequency.value = 0.35;
+  const lfoGain = ac.createGain(); lfoGain.gain.value = 4;
+  lfo.connect(lfoGain); lfoGain.connect(osc.frequency);
+  lfo.start();
+
+  fatherDrone = { gain, filt, oscGain, osc, oscFilt };
+  return fatherDrone;
+}
+// intensity: 0 (far / silent) .. 1 (right on top of the player)
+function updateFatherSound(intensity) {
+  if (intensity <= 0.001 && !fatherDrone) return;
+  const d = ensureFatherDrone();
+  const ac = getAudio();
+  const t = ac.currentTime;
+  d.gain.gain.linearRampToValueAtTime(Math.min(0.5, intensity * intensity * 0.5), t + 0.18);
+  d.filt.frequency.linearRampToValueAtTime(140 + intensity * 260, t + 0.18);
+  d.oscGain.gain.linearRampToValueAtTime(Math.min(0.22, intensity * 0.22), t + 0.18);
+  d.osc.frequency.linearRampToValueAtTime(65 - intensity * 22, t + 0.18);
+}
+
+// ════════════════════════════════════════════════════════════
+//  CONTROLS
+// ════════════════════════════════════════════════════════════
+let joyX = 0, joyY = 0;
+const joyBase = document.getElementById('joybase');
+const joyKnob = document.getElementById('joyknob');
+const joyZone = document.getElementById('joyzone');
+const lookZone = document.getElementById('lookzone');
+let joyTid = null, lookTid = null;
+let lookLast = 0;
+
+joyZone.addEventListener('touchstart', e => {
+  e.preventDefault();
+  joyTid = e.changedTouches[0].identifier;
+}, { passive: false });
+
+joyZone.addEventListener('touchmove', e => {
+  e.preventDefault();
+  for (const t of e.changedTouches) {
+    if (t.identifier !== joyTid) continue;
+    const r = joyBase.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    let dx = t.clientX - cx, dy = t.clientY - cy;
+    const len = Math.sqrt(dx*dx+dy*dy), max = 40;
+    if (len > max) { dx = dx/len*max; dy = dy/len*max; }
+    joyX = dx / max; joyY = dy / max;
+    joyKnob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+  }
+}, { passive: false });
+
+joyZone.addEventListener('touchend', e => {
+  for (const t of e.changedTouches) {
+    if (t.identifier === joyTid) {
+      joyX = 0; joyY = 0; joyTid = null;
+      joyKnob.style.transform = 'translate(-50%,-50%)';
+    }
+  }
+});
+
+let lookDeltaX = 0;
+lookZone.addEventListener('touchstart', e => {
+  e.preventDefault();
+  lookTid = e.changedTouches[0].identifier;
+  lookLast = e.changedTouches[0].clientX;
+}, { passive: false });
+
+lookZone.addEventListener('touchmove', e => {
+  e.preventDefault();
+  for (const t of e.changedTouches) {
+    if (t.identifier !== lookTid) continue;
+    lookDeltaX = (t.clientX - lookLast) * 0.0028;
+    lookLast = t.clientX;
+  }
+}, { passive: false });
+
+lookZone.addEventListener('touchend', e => {
+  for (const t of e.changedTouches) {
+    if (t.identifier === lookTid) { lookTid = null; lookDeltaX = 0; }
+  }
+});
+
+// Mouse (desktop)
+let mouseDown = false, lastMX = 0;
+window.addEventListener('mousedown', e => { mouseDown = true; lastMX = e.clientX; });
+window.addEventListener('mouseup', () => mouseDown = false);
+window.addEventListener('mousemove', e => {
+  if (!mouseDown) return;
+  lookDeltaX = (e.clientX - lastMX) * 0.0025;
+  lastMX = e.clientX;
+});
+
+const KB = {};
+window.addEventListener('keydown', e => KB[e.code] = true);
+window.addEventListener('keyup', e => KB[e.code] = false);
+
+// ════════════════════════════════════════════════════════════
+//  PLAYER STATE
+// ════════════════════════════════════════════════════════════
+let yaw = Math.random() * Math.PI * 2;
+let bobPhase = 0;
+let breathT = 6;
+let gameOver = false;
+
+// ════════════════════════════════════════════════════════════
+//  VHS NOISE ANIMATION
+// ════════════════════════════════════════════════════════════
+const noiseC = document.getElementById('noise');
+const noiseX = noiseC.getContext('2d');
+noiseC.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:11;opacity:0.05;';
+function tickNoise() {
+  const id = noiseX.createImageData(256, 256);
+  const d = id.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const v = Math.random() * 255 | 0;
+    d[i] = d[i+1] = d[i+2] = v; d[i+3] = 255;
+  }
+  noiseX.putImageData(id, 0, 0);
+}
+
+// ════════════════════════════════════════════════════════════
+//  ENDING
+// ════════════════════════════════════════════════════════════
+const endScreen = document.getElementById('endscreen');
+// Static overlay (declared early, used in triggerGameOver and updateFather)
+const staticOverlay = document.getElementById('static-overlay');
+const staticCtx = staticOverlay.getContext('2d');
+staticOverlay.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:14;opacity:0;';
+function triggerEnding() {
+  gameOver = true;
+  setTimeout(() => {
+    endScreen.innerHTML = '<div style="color:#555;font:700 13px Courier New,monospace;letter-spacing:6px;text-align:center;">YOU ESCAPED<br><br><span style=\"font-size:10px;letter-spacing:3px;color:#333;\">all 8 drawings found</span></div>';
+    endScreen.classList.add('on');
+  }, 1800);
+
+  // 6 seconds after winning, the game tries to close itself automatically.
+  // Browsers only allow scripts to close tabs they opened themselves, so
+  // this is best-effort: it works for windows/tabs launched via script,
+  // and in some browsers it works for ordinary tabs too. If it's blocked,
+  // the "YOU ESCAPED" end screen above remains as the visible end state.
+  setTimeout(() => {
+    try { window.open('', '_self'); } catch (e) {}
+    try { window.close(); } catch (e) {}
+  }, 6000);
+}
+function triggerGameOver() {
+  if (gameOver) return;
+  gameOver = true;
+  const ac = getAudio();
+  const o = ac.createOscillator(); const g = ac.createGain();
+  o.type = 'sawtooth'; o.frequency.setValueAtTime(80, ac.currentTime);
+  o.frequency.linearRampToValueAtTime(20, ac.currentTime + 1.5);
+  g.gain.setValueAtTime(0.6, ac.currentTime);
+  g.gain.linearRampToValueAtTime(0, ac.currentTime + 1.5);
+  o.connect(g); g.connect(ac.destination);
+  o.start(); o.stop(ac.currentTime + 1.5);
+
+  // Immediately kill all controls so player can't move while dying
+  joyX = 0; joyY = 0;
+  if (fatherDrone) {
+    fatherDrone.gain.gain.linearRampToValueAtTime(0, ac.currentTime + 1.2);
+    fatherDrone.oscGain.gain.linearRampToValueAtTime(0, ac.currentTime + 1.2);
+  }
+
+  // Rapid static flash effect before going black
+  let flashCount = 0;
+  const flashInterval = setInterval(() => {
+    const id = staticCtx.createImageData(256, 256);
+    const d = id.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const v = Math.random() > 0.5 ? 255 : 0;
+      d[i] = d[i+1] = d[i+2] = v; d[i+3] = 220;
+    }
+    staticCtx.putImageData(id, 0, 0);
+    staticOverlay.style.opacity = '0.9';
+    flashCount++;
+    if (flashCount > 8) clearInterval(flashInterval);
+  }, 60);
+
+  // After flash: pure black screen, no text, no way out
+  setTimeout(() => {
+    clearInterval(flashInterval);
+    staticOverlay.style.opacity = '0';
+
+    // Create a bulletproof black overlay that intercepts ALL input
+    const blackout = document.createElement('div');
+    blackout.style.cssText = [
+      'position:fixed', 'top:0', 'left:0', 'width:100%', 'height:100%',
+      'background:#000', 'z-index:999', 'pointer-events:all',
+      'touch-action:none', 'user-select:none',
+    ].join(';');
+    document.body.appendChild(blackout);
+
+    // Swallow every possible input event
+    const block = e => { e.preventDefault(); e.stopPropagation(); };
+    ['keydown','keyup','keypress','mousedown','mouseup','mousemove',
+     'touchstart','touchmove','touchend','click','contextmenu',
+     'wheel','scroll'].forEach(ev => {
+      window.addEventListener(ev, block, { capture: true, passive: false });
+    });
+
+    // A few seconds into the black screen, the game tries to close
+    // itself automatically. Browsers only allow scripts to close tabs
+    // they opened themselves, so this is best-effort: it works for
+    // windows/tabs launched via script, and in some browsers it works
+    // for ordinary tabs too. If it's blocked, the black, input-locked
+    // screen above remains as the end state.
+    setTimeout(() => {
+      try { window.open('', '_self'); } catch (e) {}
+      try { window.close(); } catch (e) {}
+    }, 3500);
+  }, 500);
+}
+
+// ════════════════════════════════════════════════════════════
+//  GAME INIT
+// ════════════════════════════════════════════════════════════
+function init() {
+  getAudio().resume();
+  startAmbient();
+
+  // Random player start
+  const angle0 = Math.random() * Math.PI * 2;
+  const d0 = 8 + Math.random() * 6;
+  camera.position.set(Math.cos(angle0) * d0, 1.75, Math.sin(angle0) * d0);
+  yaw = Math.random() * Math.PI * 2;
+
+  placeNotes(camera.position);
+  spawnFather(camera.position);
+  updateChunks(camera.position.x, camera.position.z);
+}
+
+// ════════════════════════════════════════════════════════════
+//  MAIN LOOP
+// ════════════════════════════════════════════════════════════
+const clock = new THREE.Clock();
+let inited = false;
+
+function startOnce() {
+  if (inited) return;
+  inited = true;
+  init();
+  document.removeEventListener('click', startOnce);
+  document.removeEventListener('touchstart', startOnce);
+}
+document.addEventListener('click', startOnce);
+document.addEventListener('touchstart', startOnce);
+// Auto-start after tiny delay (no loading screen)
+setTimeout(startOnce, 80);
+
+let noiseFrame = 0;
+function loop() {
+  requestAnimationFrame(loop);
+
+  // VHS noise every 2 frames
+  if (++noiseFrame % 2 === 0) tickNoise();
+
+  if (!inited || gameOver) { renderer.render(scene, camera); return; }
+
+  const dt = Math.min(clock.getDelta(), 0.05);
+
+  // ── LOOK ──
+  yaw -= lookDeltaX;
+  lookDeltaX *= 0.8; // dampen
+  if (KB['ArrowLeft']) yaw += dt * 1.6;
+  if (KB['ArrowRight']) yaw -= dt * 1.6;
+  camera.rotation.set(0, yaw, 0, 'YXZ');
+
+  // ── MOVE ──
+  // joyY: dy/max — pushing up on screen gives dy<0 → joyY<0 → mz = -joyY > 0 = forward ✓
+  let mx = joyX, mz = -joyY;
+  if (KB['KeyW'] || KB['ArrowUp'])    mz =  1;
+  if (KB['KeyS'] || KB['ArrowDown'])  mz = -1;
+  if (KB['KeyA'])                      mx = -1;
+  if (KB['KeyD'])                      mx =  1;
+
+  const inputLen = Math.min(Math.sqrt(mx*mx + mz*mz), 1);
+  const moveSpeed = 3.0 + inputLen * 2.8; // 3 walk → ~5.8 sprint
+  const isMoving  = inputLen > 0.08;
+  const isRunning = inputLen > 0.55;
+
+  if (isMoving) {
+    // Camera looks in -Z when yaw=0. Basis vectors in world space:
+    //   forward = (-sin(yaw), 0, -cos(yaw))
+    //   right   = ( cos(yaw), 0, -sin(yaw))
+    const fwdX = -Math.sin(yaw), fwdZ = -Math.cos(yaw);
+    const rgtX =  Math.cos(yaw), rgtZ = -Math.sin(yaw);
+    camera.position.x += (fwdX * mz + rgtX * mx) * moveSpeed * dt;
+    camera.position.z += (fwdZ * mz + rgtZ * mx) * moveSpeed * dt;
+    // keep on ground
+    camera.position.y = 1.75;
+
+    // Head bob
+    bobPhase += dt * (isRunning ? 9 : 5.5);
+    camera.position.y = 1.75 + Math.sin(bobPhase) * (isRunning ? 0.09 : 0.05);
+
+    // Footsteps
+    stepTimer -= dt;
+    if (stepTimer <= 0) {
+      footstep(isRunning);
+      stepTimer = isRunning ? 0.29 : 0.52;
+    }
+  } else {
+    camera.position.y = 1.75;
+  }
+
+  // ── CHUNKS ──
+  updateChunks(camera.position.x, camera.position.z);
+
+  // ── NOTES rotate toward player + magnet system keeps all 8 reachable ──
+  for (const n of noteObjects) {
+    if (n.collected) continue;
+    const ndx = n.wx - camera.position.x;
+    const ndz = n.wz - camera.position.z;
+    if (ndx * ndx + ndz * ndz > NOTE_MAX_DIST * NOTE_MAX_DIST) {
+      relocateNoteNearPlayer(n, camera.position);
+    }
+    n.paper.lookAt(camera.position);
+    // gentle float
+    n.pivot.position.y = Math.sin(Date.now() * 0.0008 + n.id) * 0.06;
+  }
+
+  // ── PICKUP CHECK ──
+  tryPickupNotes(camera.position);
+
+  // ── FATHER ──
+  updateFather(dt, camera.position);
+
+  // ── BREATHING ──
+  breathT -= dt;
+  if (breathT <= 0) {
+    const ac = getAudio();
+    const o = ac.createOscillator(); const g = ac.createGain();
+    o.type = 'sine'; o.frequency.setValueAtTime(130, ac.currentTime);
+    o.frequency.exponentialRampToValueAtTime(85, ac.currentTime + 1.8);
+    g.gain.setValueAtTime(0, ac.currentTime);
+    g.gain.linearRampToValueAtTime(0.05, ac.currentTime + 0.4);
+    g.gain.linearRampToValueAtTime(0, ac.currentTime + 1.8);
+    o.connect(g); g.connect(ac.destination);
+    o.start(); o.stop(ac.currentTime + 1.8);
+    breathT = 5 + Math.random() * 5;
+  }
+
+  renderer.render(scene, camera);
+}
+
+loop();
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>
